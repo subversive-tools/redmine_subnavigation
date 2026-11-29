@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.5.7] - 2026-11-29
+
+### Changed
+- Full theme and light/dark mode adaptation: sidebar surfaces, borders, text, hover/active states, border radius, and native scrollbar `color-scheme` now follow the active Redmine theme (via CSS tokens with live DOM sampling fallback and `MutationObserver` sync, replacing the static `prefers-color-scheme` override).
+- Matched sidebar typography (`font-size` and `font-family`) to Redmine's `#project-jump` dropdown and refined inner content padding.
+- Matched project/wiki SVG icon size (`1.125rem`) and stroke width (`1.5`) to Redmine 7 contextual action icons (`Edit` / `Watch`).
+
+### Fixed
+- Prevented empty 280px content indentation on pages without a sidebar (such as Home `/`, `/projects`, `/activity`, `/issues`, and project overview pages in `Wiki & Headings` mode).
+- Fixed sidebar not appearing when switching onto the Wiki tab via PJAX/Turbo without a full page reload by rendering `#mini-wiki-sidebar` inside `#wrapper` (`view_layouts_base_content`) and re-initialising idempotently on dynamic navigation events.
+- Fixed closed hamburger toggle alignment across Redmine 4–7 by neutralising legacy `.icon` padding inside `.mini-wiki-sidebar-toggle`.
+- Stacked `#header` and `#top-menu` above `#mini-wiki-sidebar` in CSS Grid so `#new-object` (`+`), `#project-jump`, and profile dropdowns are never clipped by the sidebar.
+- Fixed global sticky top menu on non-sidebar pages by overriding `#wrapper` `overflow` with `overflow-x: clip` and offsetting Redmine's `#sticky-issue-header`.
+- Scoped dynamic layout CSS variables (`--subnav-current-width`, `--subnav-top-menu-height`) to `document.body` to avoid triggering root `<html>` style observers.
+
 ## [0.5.6] - 2026-05-19
 
 ### Changed

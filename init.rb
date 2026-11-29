@@ -2,7 +2,7 @@ Redmine::Plugin.register :redmine_subnavigation do
   name 'Subnavigation'
   author 'Stefan Mischke'
   description 'This plugin adds a subnavigation sidebar to the project page'
-  version '0.5.6'
+  version '0.5.7'
   url 'https://github.com/subversive-tools/redmine_subnavigation'
   author_url 'https://github.com/modoq'
 
