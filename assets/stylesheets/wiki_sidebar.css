@@ -5,56 +5,51 @@
     --subnav-width: 280px;
     --subnav-docked-width: 20px;
     --subnav-z-index: 15;
+    --subnav-font-size: 0.84375rem;
+    --subnav-icon-size: 1.125rem;
+    --subnav-icon-stroke: 1.5;
+    --subnav-radius: calc(var(--uzh-radius, 4px) * 0.85);
 
-    /* Colors - Light Theme (Default) */
-    --subnav-bg: #f6f6f6;
-    --subnav-border: #ddd;
-    --subnav-text: #333;
-    --subnav-hover-bg: #cce0f0;
-    --subnav-hover-text: #222;
-    --subnav-active-bg: #cce0f0;
-    --subnav-active-text: #222;
-    --subnav-icon: #999;
-    --subnav-folder: #666;
-    --subnav-resizer-hover: #007bff;
+    /* Theme-Adaptive Colors (Theme tokens -> Redmine 7 Open Color -> Classic Redmine fallbacks) */
+    --subnav-bg: var(--uzh-grey-light, var(--oc-gray-0, #f6f6f6));
+    --subnav-border: var(--uzh-grey-border, var(--oc-gray-4, #ddd));
+    --subnav-text: var(--uzh-black, var(--oc-gray-9, #333));
+    --subnav-hover-bg: var(--uzh-blue-soft, var(--oc-indigo-0, #eef5fd));
+    --subnav-hover-text: var(--uzh-blue, var(--oc-indigo-9, #2A5685));
+    --subnav-active-bg: var(--uzh-blue-tint, var(--oc-indigo-1, #cce0f0));
+    --subnav-active-text: var(--uzh-blue, var(--oc-indigo-9, #222));
+    --subnav-icon: var(--uzh-grey, var(--oc-gray-6, #888));
+    --subnav-folder: var(--uzh-grey-dark, var(--oc-gray-7, #666));
+    --subnav-resizer-hover: var(--uzh-blue, var(--color-current-marker, var(--oc-blue-7, #007bff)));
 
     /* Toggle Button Colors */
-    --subnav-toggle-icon: #aeaeae;
-    --subnav-toggle-icon-hover: #444;
-    --subnav-toggle-bg-closed: rgba(0, 0, 0, 0.4);
-    --subnav-toggle-icon-closed: #666;
+    --subnav-toggle-icon: var(--uzh-grey, var(--oc-gray-6, #999));
+    --subnav-toggle-icon-hover: var(--uzh-blue, var(--oc-gray-9, #333));
+    --subnav-toggle-bg-closed: var(--uzh-blue-tint, var(--oc-gray-2, rgba(128, 128, 128, 0.16)));
+    --subnav-toggle-icon-closed: var(--uzh-grey-dark, var(--oc-gray-7, #666));
 
-    /* Header Colors */
-    --subnav-header-text: #666;
-    --subnav-header-hover-bg: #f0f0f0;
+    /* Header (TOC) Colors */
+    --subnav-header-text: var(--uzh-grey-dark, var(--oc-gray-7, #666));
+    --subnav-header-hover-bg: var(--uzh-blue-soft, var(--oc-indigo-0, rgba(128, 128, 128, 0.1)));
 
     /* Animation & Highlight */
-    --subnav-highlight-color: rgba(255, 243, 205, 1);
+    --subnav-highlight-color: var(--uzh-blue-tint, rgba(255, 243, 205, 0.85));
 }
 
-/* Dark Mode Support */
-@media (prefers-color-scheme: dark) {
-    :root {
-        --subnav-bg: #2d2d2d;
-        --subnav-border: #444;
-        --subnav-text: #ccc;
-        --subnav-hover-bg: #3d3d3d;
-        --subnav-hover-text: #fff;
-        --subnav-active-bg: #444;
-        --subnav-active-text: #fff;
-        --subnav-icon: #aaa;
-        --subnav-folder: #bbb;
+/* Native scrollbar color-scheme alignment with active theme mode */
+#mini-wiki-sidebar {
+    color-scheme: light;
+}
 
-        --subnav-toggle-icon: #888;
-        --subnav-toggle-icon-hover: #fff;
-        --subnav-toggle-bg-closed: rgba(255, 255, 255, 0.1);
-        --subnav-toggle-icon-closed: #eee;
-
-        --subnav-header-text: #aaa;
-        --subnav-header-hover-bg: #333;
-
-        --subnav-highlight-color: rgba(255, 215, 0, 0.3);
-    }
+html[data-uzh-dark="true"] #mini-wiki-sidebar,
+html[data-theme="dark"] #mini-wiki-sidebar,
+html[data-color-mode="dark"] #mini-wiki-sidebar,
+html[data-bs-theme="dark"] #mini-wiki-sidebar,
+html.dark #mini-wiki-sidebar,
+body.dark #mini-wiki-sidebar,
+body.dark-theme #mini-wiki-sidebar,
+#mini-wiki-sidebar.subnav-dark {
+    color-scheme: dark;
 }
 
 /* Global Height Fixes */
@@ -99,14 +94,19 @@ body.has-mini-wiki-sidebar.mini-sidebar-mode-wiki #wrapper {
 
 body.has-mini-wiki-sidebar #top-menu {
     grid-area: top;
+    position: relative;
+    z-index: 30;
     width: 100% !important;
     max-width: 100vw;
     box-sizing: border-box;
-    overflow: hidden;
+    overflow: visible;
 }
 
 body.has-mini-wiki-sidebar #header {
     grid-area: header;
+    /* Stack above #mini-wiki-sidebar (z-index: 15) so #new-object (+) and #project-jump dropdowns are never clipped */
+    position: relative;
+    z-index: 20;
     /* width: auto !important; - Removed to fix narrow header */
     max-width: 100%;
     overflow-x: clip;
@@ -135,7 +135,7 @@ body.has-mini-wiki-sidebar #footer {
     border-right: 1px solid var(--subnav-border);
     padding: 0;
     box-sizing: border-box;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-family: var(--fonts-main, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif);
     height: 100vh;
     min-height: 0;
     align-self: start;
@@ -156,7 +156,7 @@ body.has-mini-wiki-sidebar #footer {
     overflow-y: auto;
     overflow-x: auto;
     width: 100%;
-    padding: 26px 15px 15px 4px;
+    padding: 0.73em 1.07em 1.07em 0.29em;
     box-sizing: border-box;
 }
 
@@ -238,7 +238,7 @@ body.mini-wiki-sidebar-closed .mini-wiki-sidebar-toggle {
     height: 30px;
     color: var(--subnav-toggle-icon-closed);
     background: transparent !important;
-    border-radius: 4px;
+    border-radius: var(--subnav-radius);
     box-shadow: none !important;
 }
 
@@ -260,6 +260,12 @@ body.mini-wiki-sidebar-closed .mini-wiki-sidebar-toggle:hover {
     background: var(--subnav-toggle-bg-closed);
 }
 
+/* Prevent Redmine 4–6 legacy `.icon { padding-left: 20px }` on the empty inner span
+   from shifting flex centering compared to Redmine 7+ */
+.mini-wiki-sidebar-toggle .icon {
+    display: none;
+}
+
 /* Icon Content: Arrow when open, Hamburger when closed */
 .mini-wiki-sidebar-toggle::before {
     content: '‹';
@@ -273,7 +279,7 @@ body.mini-wiki-sidebar-closed .mini-wiki-sidebar-toggle::before {
     /* Hamburger */
     font-size: 18px;
     font-weight: normal;
-    margin-left: 1.3rem;
+    margin-left: 0.2rem;
     /* Adjust centering */
     margin-bottom: 1.4rem;
 }
@@ -300,9 +306,9 @@ a.wiki-page-link {
     padding: 3px 6px;
     color: var(--subnav-text);
     text-decoration: none;
-    border-radius: 4px;
+    border-radius: var(--subnav-radius);
     font-weight: normal;
-    font-size: 0.9rem;
+    font-size: var(--subnav-font-size);
     line-height: 1.4;
     flex: 1;
     min-width: 0;
@@ -319,6 +325,7 @@ a.wiki-page-link:hover {
 a.wiki-page-link.active {
     background-color: var(--subnav-active-bg);
     color: var(--subnav-active-text);
+    font-weight: 600;
 }
 
 /* Project Icons */
@@ -345,14 +352,17 @@ a.wiki-page-link.type-page::before {
     content: none !important;
 }
 
-/* SVG Icon Styling */
+/* SVG Icon Styling (matched to Redmine contextual icons like Edit / Watch: s18 = 1.125rem, stroke-width = 1.5) */
 .subnav-icon {
-    width: 18px;
-    height: 18px;
-    margin-right: 8px;
+    width: var(--subnav-icon-size);
+    height: var(--subnav-icon-size);
+    margin-right: 5px;
+    margin-inline-end: 5px;
     fill: none;
     stroke: currentColor;
-    stroke-width: 2;
+    stroke-width: var(--subnav-icon-stroke);
+    stroke-linecap: round;
+    stroke-linejoin: round;
     flex-shrink: 0;
     color: var(--subnav-icon);
 }
@@ -399,9 +409,9 @@ a.wiki-page-link.active .subnav-icon {
 }
 
 .expand-icon:hover {
-    color: var(--subnav-text);
-    background-color: rgba(0, 0, 0, 0.05);
-    border-radius: 4px;
+    color: var(--subnav-hover-text);
+    background-color: var(--subnav-hover-bg);
+    border-radius: var(--subnav-radius);
 }
 
 .expand-icon-spacer {
@@ -429,7 +439,7 @@ ul.wiki-page-headers {
 
 a.wiki-header-link {
     color: var(--subnav-header-text);
-    font-size: 0.9rem;
+    font-size: var(--subnav-font-size);
     font-weight: normal;
     padding: 2px 4px 2px 16px;
     position: relative;
@@ -477,9 +487,9 @@ a.wiki-header-link.wiki-header-h5 {
 
 /* Header Links Hover */
 a.wiki-header-link:hover {
-    color: var(--subnav-resizer-hover);
+    color: var(--subnav-hover-text);
     background-color: var(--subnav-header-hover-bg);
-    border-radius: 4px;
+    border-radius: var(--subnav-radius);
 }
 
 /* Header Paragraph Icon */
@@ -558,7 +568,7 @@ a.wiki-header-link::before {
 a.wiki-header-link.active {
     color: var(--subnav-active-text) !important;
     background-color: var(--subnav-active-bg);
-    border-radius: 4px;
+    border-radius: var(--subnav-radius);
     border-left: none;
     font-weight: 600;
 }
@@ -577,7 +587,7 @@ a.wiki-header-link.active::before {
 
     10% {
         background-color: var(--subnav-highlight-color);
-        border-radius: 4px;
+        border-radius: var(--subnav-radius);
         padding-left: 5px;
         margin-left: -5px;
         box-shadow: 0 0 0 5px var(--subnav-highlight-color);
@@ -609,20 +619,69 @@ body.mini-sidebar-hide-breadcrumb ul.breadcrumb {
    Feature: Sticky Top Menu 
    Applied via body class when enabled in settings
 */
-body.mini-sidebar-sticky-top-menu #top-menu {
-    position: sticky;
-    top: 0;
-    z-index: 25;
-    width: 100%;
-    box-sizing: border-box;
-    padding-top: 6px;
-    padding-bottom: 6px;
-    padding-right: 15px;
-    /* Ensure right spacing */
+@media (min-width: 900px) {
+    /* Override Redmine's default `#wrapper { overflow: hidden }` globally
+       so `position: sticky` on `#top-menu` works on ALL pages (not only
+       when `.has-mini-wiki-sidebar` sets grid layout on `#wrapper`).
+       `overflow-x: clip` prevents horizontal scrollbars from `#main-menu`
+       without creating a scroll container that would break `position: sticky`. */
+    html:not(.flyout-is-active) body.mini-sidebar-sticky-top-menu #wrapper,
+    html:not(.flyout-is-active) body.mini-sidebar-sticky-top-menu #wrapper2,
+    html:not(.flyout-is-active) body.mini-sidebar-sticky-top-menu #wrapper3 {
+        overflow: visible !important;
+        overflow-x: clip !important;
+        overflow-y: visible !important;
+    }
+
+    body.mini-sidebar-sticky-top-menu #top-menu {
+        position: sticky;
+        top: 0;
+        z-index: 100;
+        width: 100%;
+        height: auto;
+        box-sizing: border-box;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        padding-right: 15px;
+        /* Ensure right spacing */
+    }
+
+    /* Ensure open dropdowns inside #top-menu (e.g. Redmine 7+ profile menu)
+       stack above sticky issue headers */
+    body.mini-sidebar-sticky-top-menu #top-menu:has(.dropdown-content:not(.hidden), .drdn.expanded) {
+        z-index: 1002;
+    }
+
+    body.mini-sidebar-sticky-top-menu div#top-menu::after {
+        content: "";
+        display: table;
+        clear: both;
+    }
+
+    /* Offset Redmine's fixed sticky issue header below the sticky top menu */
+    body.mini-sidebar-sticky-top-menu div#sticky-issue-header {
+        top: var(--subnav-top-menu-height, 0px);
+        inset-block-start: var(--subnav-top-menu-height, 0px);
+    }
 }
 
 body.mini-sidebar-sticky-top-menu.has-mini-wiki-sidebar #mini-wiki-sidebar {
-    top: 0;
+    top: var(--subnav-top-menu-height, 0px);
+}
+
+/* 
+   Plugin Settings Form Adjustments
+   Prevents custom themes from collapsing single-digit <select> padding
+   onto Redmine's custom chevron-down background icon.
+*/
+select#settings_header_max_depth,
+select#settings_sidebar_mode {
+    padding-right: 26px;
+    padding-inline-end: 26px;
+}
+
+select#settings_header_max_depth {
+    min-width: 4.25rem;
 }
 
 /* Utility: Prevent transitions (e.g. on load) */

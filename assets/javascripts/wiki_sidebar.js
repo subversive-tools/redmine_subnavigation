@@ -1,81 +1,62 @@
-document.addEventListener('DOMContentLoaded', function () {
-    const sidebar = document.getElementById('mini-wiki-sidebar');
-    if (!sidebar) return;
+(function () {
+    let globalHandlersBound = false;
+    let activeResizeSidebar = null;
+    let activeResizerEl = null;
 
-    // 1. Move sidebar into #wrapper
-    const wrapper = document.getElementById('wrapper');
-    const header = document.getElementById('header');
-
-    if (wrapper && sidebar.parentElement !== wrapper) {
-        if (header && header.parentElement === wrapper) {
-            wrapper.insertBefore(sidebar, header);
-        } else {
-            wrapper.prepend(sidebar);
-        }
-    }
-
-    // 2. Restore state
-    let isClosed = localStorage.getItem('redmine_mini_wiki_sidebar_closed') === 'true';
-
-    // Force collapse on edit/update pages for WYSIWYG editor space
-    if (document.body.classList.contains('action-edit') || document.body.classList.contains('action-update')) {
-        isClosed = true;
-    }
-    const storedWidth = localStorage.getItem('redmine_mini_wiki_sidebar_width');
-
-    // Dynamic Height/Top Adjustment
-    function updateSidebarMetrics() {
+    // Global Sticky Top Menu metrics (runs on ALL pages, with or without sidebar)
+    // IMPORTANT: Set layout CSS variables on document.body (never document.documentElement)
+    // to avoid triggering root <html> style MutationObservers in other plugins.
+    function updateTopMenuMetrics() {
         const topMenu = document.getElementById('top-menu');
-        const topHeight = topMenu ? topMenu.offsetHeight : 0;
+        const isSticky = document.body && document.body.classList.contains('mini-sidebar-sticky-top-menu');
+        const topHeight = (isSticky && topMenu) ? topMenu.offsetHeight : 0;
 
-        // If top menu is sticky (global setting), we need to offset the sidebar
-        // We check if body has the sticky class
-        const isSticky = document.body.classList.contains('mini-sidebar-sticky-top-menu');
+        if (document.body) {
+            document.body.style.setProperty('--subnav-top-menu-height', topHeight + 'px');
+        }
+        return { isSticky, topHeight };
+    }
+
+    function updateSidebarMetrics(sidebar) {
+        const { isSticky, topHeight } = updateTopMenuMetrics();
+        if (!sidebar) return;
 
         if (isSticky) {
             sidebar.style.top = topHeight + 'px';
             sidebar.style.height = `calc(100vh - ${topHeight}px)`;
             sidebar.style.maxHeight = `calc(100vh - ${topHeight}px)`;
         } else {
-            // If top menu scrolls away, sidebar is sticky to viewport top (0)
-            // BUT its height should still not exceed viewport.
-            // When scrolled down, top is 0.
             sidebar.style.top = '0px';
             sidebar.style.height = '100vh';
             sidebar.style.maxHeight = '100vh';
         }
     }
 
-    // Run initially and on resize
-    updateSidebarMetrics();
-    window.addEventListener('resize', updateSidebarMetrics);
-
-    // State Persistence (Expanded Nodes)
     function getLiIdentifier(li) {
         const link = li.querySelector('a');
         return link ? link.getAttribute('href') : null;
     }
 
-    function saveExpandedState() {
+    function saveExpandedState(sidebar) {
+        if (!sidebar) return;
         const expandedIds = [];
-        sidebar.querySelectorAll('li.expanded').forEach(li => {
+        sidebar.querySelectorAll('li.expanded').forEach((li) => {
             const id = getLiIdentifier(li);
             if (id) expandedIds.push(id);
         });
         localStorage.setItem('redmine_subnavigation_expanded_nodes', JSON.stringify(expandedIds));
     }
 
-    function restoreExpandedState() {
+    function restoreExpandedState(sidebar) {
+        if (!sidebar) return;
         const stored = localStorage.getItem('redmine_subnavigation_expanded_nodes');
         if (!stored) return;
         try {
             const expandedIds = JSON.parse(stored);
             if (!Array.isArray(expandedIds)) return;
 
-            // Create a Set for faster lookup
             const idSet = new Set(expandedIds);
-
-            sidebar.querySelectorAll('li').forEach(li => {
+            sidebar.querySelectorAll('li').forEach((li) => {
                 const id = getLiIdentifier(li);
                 if (id && idSet.has(id)) {
                     li.classList.add('expanded');
@@ -86,19 +67,16 @@ document.addEventListener('DOMContentLoaded', function () {
         } catch (e) {
             console.error('Failed to restore sidebar state', e);
         }
-
     }
 
-    // Helper: Scroll to center if out of view
-    function scrollToCenterIfNeeded(target) {
-        if (!target) return;
+    function scrollToCenterIfNeeded(sidebar, target) {
+        if (!sidebar || !target) return;
         const sidebarContent = sidebar.querySelector('.mini-wiki-sidebar-content');
         if (!sidebarContent) return;
 
         const targetRect = target.getBoundingClientRect();
         const containerRect = sidebarContent.getBoundingClientRect();
 
-        // Check if out of view (margin 10px)
         const isAbove = targetRect.top < containerRect.top + 10;
         const isBelow = targetRect.bottom > containerRect.bottom - 10;
 
@@ -107,250 +85,20 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
-    // WRAPPER for Initialization to prevent flickering
-    // We disable transitions globally on the sidebar until initial expansion is done
-    sidebar.classList.add('no-transition');
+    function highlightHeader(sidebar, anchor, clickedLink = null) {
+        if (!sidebar) return;
+        sidebar.querySelectorAll('a.wiki-header-link').forEach((a) => a.classList.remove('active'));
+        document.querySelectorAll('.wiki-header-highlight-target').forEach((el) => el.classList.remove('wiki-header-highlight-target'));
 
-    try {
-        // Restore state immediately
-        restoreExpandedState();
-
-        if (storedWidth && !isClosed) {
-            sidebar.style.width = storedWidth + 'px';
-            sidebar.style.minWidth = storedWidth + 'px';
-        }
-
-        if (isClosed) {
-            document.body.classList.add('mini-wiki-sidebar-closed');
-        }
-
-        // 3. Resizer (Code remains, appended below)
-        const resizer = document.createElement('div');
-        resizer.className = 'mini-wiki-sidebar-resizer';
-        sidebar.appendChild(resizer);
-
-        let isResizing = false;
-
-        resizer.addEventListener('mousedown', function (e) {
-            e.preventDefault();
-            isResizing = true;
-            resizer.classList.add('resizing');
-            sidebar.classList.add('resizing-active');
-            document.body.style.cursor = 'col-resize';
-            document.body.classList.add('no-select');
-        });
-
-        document.addEventListener('mousemove', function (e) {
-            if (!isResizing) return;
-            const sidebarRect = sidebar.getBoundingClientRect();
-            let newWidth = e.clientX - sidebarRect.left;
-            if (newWidth < 150) newWidth = 150;
-            if (newWidth > 600) newWidth = 600;
-            sidebar.style.width = newWidth + 'px';
-            sidebar.style.minWidth = newWidth + 'px';
-            // Update CSS variable for Grid
-            document.documentElement.style.setProperty('--subnav-current-width', newWidth + 'px');
-        });
-
-        document.addEventListener('mouseup', function (e) {
-            if (!isResizing) return;
-            isResizing = false;
-            resizer.classList.remove('resizing');
-            sidebar.classList.remove('resizing-active');
-            document.body.style.cursor = '';
-            document.body.classList.remove('no-select');
-            if (!document.body.classList.contains('mini-wiki-sidebar-closed')) {
-                const finalWidth = parseInt(sidebar.style.width);
-                localStorage.setItem('redmine_mini_wiki_sidebar_width', finalWidth);
-                document.documentElement.style.setProperty('--subnav-current-width', finalWidth + 'px');
-            }
-        });
-
-        // 4. Highlight Logic
-
-        // A. Highlight Current Page Node & Expand Tree
-        const currentPath = decodeURIComponent(window.location.pathname);
-        const links = sidebar.querySelectorAll('a.wiki-page-link');
-        let activePageLink = null;
-
-        // 1. Try Exact Match
-        for (let link of links) {
-            const hrefPath = decodeURIComponent(link.getAttribute('href'));
-            if (hrefPath === currentPath) {
-                activePageLink = link;
-                break;
-            }
-        }
-
-        // 2. Try Wiki Start Page Match (e.g. /projects/foo/wiki vs /projects/foo/wiki/Wiki)
-        if (!activePageLink) {
-            // Check if current path ends in /wiki
-            // If so, we might need to find the "Wiki" page link or the Project link if it acts as wiki root?
-            // Usually the "Wiki" tab links to /wiki, which redirects to /wiki/Wiki or similar.
-            // But the sidebar link probably points to /wiki/Wiki directly.
-
-            if (currentPath.endsWith('/wiki')) {
-                for (let link of links) {
-                    const hrefPath = decodeURIComponent(link.getAttribute('href'));
-                    // Check if href is /wiki/Wiki or /wiki/Insex etc.
-                    // Best guess: The first page in the list is usually the start page if sorted? 
-                    // Or check if href = currentPath + '/Wiki'
-                    if (hrefPath === currentPath + '/Wiki' || hrefPath === currentPath + '/index') {
-                        activePageLink = link;
-                        break;
-                    }
-                }
-            }
-
-            // 3. Reverse Check: Current path is /wiki/Wiki but link is /wiki (rare in sidebar but possible)
-            if (!activePageLink && currentPath.endsWith('/Wiki')) {
-                const basePath = currentPath.substring(0, currentPath.length - 5); // remove /Wiki
-                for (let link of links) {
-                    const hrefPath = decodeURIComponent(link.getAttribute('href'));
-                    if (hrefPath === basePath) {
-                        activePageLink = link;
-                        break;
-                    }
-                }
-            }
-        }
-
-        if (activePageLink) {
-            activePageLink.classList.add('active');
-            const currentLi = activePageLink.closest('li');
-            if (currentLi) {
-                // Expand parents
-                let parent = currentLi;
-                while (parent && parent !== sidebar) {
-                    if (parent.tagName === 'LI') {
-                        parent.classList.add('expanded');
-                        const ul = parent.querySelector('ul');
-                        if (ul) ul.style.display = 'block';
-                    }
-                    parent = parent.parentElement;
-                }
-                // Scroll to page link if needed - DISABLED to prevent jumping behavior (user preference: stability)
-                // if (!isClosed) {
-                //    setTimeout(() => activePageLink.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
-                // }
-            }
-        } else {
-            // Fallback: If no direct link match (e.g. Issues tab, Settings, etc.)
-            // highlight the Project Folder if we are inside a project
-            // path format: /projects/:identifier/...
-            const pathParts = currentPath.split('/');
-            const projectsIndex = pathParts.indexOf('projects');
-
-            if (projectsIndex !== -1 && pathParts.length > projectsIndex + 1) {
-                const projectIdentifier = pathParts[projectsIndex + 1];
-                // Check if we are in Wiki?
-                // If /projects/:id/wiki detected, we usually have a direct link match above.
-                // If NOT found above, maybe it's a new page or unlisted? 
-                // User says: "if wiki page open, only highlight wiki entry".
-                // Since we didn't find a wiki entry match above, maybe we shouldn't highlight project?
-                // BUT standard behavior: if in Wiki module, highlight Wiki parent?
-                // Let's check tab.
-
-                const isWiki = pathParts.includes('wiki');
-
-                if (!isWiki) {
-                    // Find project link matching /projects/:identifier
-                    // We look for links that END with /projects/:identifier or match exactly
-                    // Note: smart_project_path might point to /activity or /issues
-                    // So strict href match might fail if we are on /issues but link is /projects/:id (Overview)
-                    // We need to match by Identifier or roughly.
-
-                    const projectLinks = sidebar.querySelectorAll('a.wiki-page-link.type-project');
-                    for (let link of projectLinks) {
-                        const href = link.getAttribute('href');
-                        // Check if href contains the identifier
-                        if (href && href.includes(`/projects/${projectIdentifier}`)) {
-                            link.classList.add('active');
-                            // Expand parents
-                            const currentLi = link.closest('li');
-                            if (currentLi) {
-                                let parent = currentLi;
-                                while (parent && parent !== sidebar) {
-                                    if (parent.tagName === 'LI') {
-                                        parent.classList.add('expanded');
-                                        const ul = parent.querySelector('ul');
-                                        if (ul) ul.style.display = 'block';
-                                    }
-                                    parent = parent.parentElement;
-                                }
-                            }
-                            break; // Stop after finding the project
-                        }
-                    }
-                }
-            }
-        }
-
-        // Save state after auto-expansion to persist active path
-        saveExpandedState();
-
-        // 5. Restore Scroll Position
-        const savedScrollTop = localStorage.getItem('redmine_subnavigation_scroll_top');
-        if (savedScrollTop) {
-            sidebar.querySelector('.mini-wiki-sidebar-content').scrollTop = parseInt(savedScrollTop);
-        }
-
-        // 6. Conditional Scroll: Logic moved to upper scope (see lines 86+)
-
-        if (activePageLink && !isClosed) {
-            // Delay slightly to ensure layout is stable/expanded
-            setTimeout(() => scrollToCenterIfNeeded(activePageLink), 100);
-        }
-
-        // Save state after auto-expansion to persist active path
-        saveExpandedState();
-
-    } finally {
-        // Double RAF to ensure repaint before transition restore
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-                sidebar.classList.remove('no-transition');
-                document.body.classList.remove('no-transition');
-            });
-        });
-    }
-
-    // 6. Save Scroll Position on Scroll
-    const contentDiv = sidebar.querySelector('.mini-wiki-sidebar-content');
-    if (contentDiv) {
-        // Throttled save
-        let scrollTimeout;
-        contentDiv.addEventListener('scroll', function () {
-            if (scrollTimeout) clearTimeout(scrollTimeout);
-            scrollTimeout = setTimeout(function () {
-                localStorage.setItem('redmine_subnavigation_scroll_top', contentDiv.scrollTop);
-            }, 100);
-        });
-    }
-    // B. Header Navigation Highlighting (Robust)
-    function highlightHeader(anchor, clickedLink = null) {
-        // Clear previous header/sidebar highlights
-        sidebar.querySelectorAll('a.wiki-header-link').forEach(a => a.classList.remove('active'));
-        document.querySelectorAll('.wiki-header-highlight-target').forEach(el => el.classList.remove('wiki-header-highlight-target'));
-
-        // 1. Sidebar Active State
         let activeLink = clickedLink;
         if (!activeLink && anchor) {
-            // A. Try Exact Attribute Match
-            activeLink = sidebar.querySelector(`a.wiki-header-link[data-anchor="${anchor}"]`);
+            activeLink = sidebar.querySelector(`a.wiki-header-link[data-anchor="${CSS.escape ? CSS.escape(anchor) : anchor}"]`);
 
-            // B. Fallback: Reverse Slug Match
-            // URL might be "My-Header" but Sidebar expects "my-header".
-            // OR URL is "My-Header" and Sidebar Text is "My Header".
             if (!activeLink) {
-                // specific cleanup for common Redmine/Textile patterns
-                // Replace hyphens/underscores with spaces
                 const humanizedAnchor = anchor.replace(/[-_]/g, ' ').toLowerCase();
-
                 const links = sidebar.querySelectorAll('a.wiki-header-link');
-                for (let link of links) {
+                for (const link of links) {
                     const text = (link.getAttribute('data-header-text') || '').toLowerCase();
-                    // Check if normalized matches
                     if (text && (text === humanizedAnchor || text.includes(humanizedAnchor))) {
                         activeLink = link;
                         break;
@@ -358,33 +106,25 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             }
         }
+
         if (activeLink) {
             activeLink.classList.add('active');
-            // Also scroll sidebar if needed (e.g. hash jump)
-            if (!sidebar.classList.contains('mini-wiki-sidebar-closed')) {
-                scrollToCenterIfNeeded(activeLink);
+            if (!document.body.classList.contains('mini-wiki-sidebar-closed')) {
+                scrollToCenterIfNeeded(sidebar, activeLink);
             }
         }
 
-        // 2. Content Highlight (Target Header)
         if (!anchor && !activeLink) return;
 
         let target = null;
-        // STRATEGY: Find target by multiple means, prioritizing exactness then fuzziness
-
-        // 1. Try Anchor/ID (Case-Insensitive)
-        // Redmine anchors might be Mixed-Case ("My-Header") while we have "my-header".
         if (anchor) {
-            // A. Exact Name (Textile <a name="...">)
-            target = document.querySelector(`a[name="${anchor}"]`);
-
-            // B. Exact ID
+            const safeAnchor = CSS.escape ? CSS.escape(anchor) : anchor;
+            target = document.querySelector(`a[name="${safeAnchor}"]`);
             if (!target) target = document.getElementById(anchor);
 
-            // C. Case-Insensitive Name Match
             if (!target) {
                 const allAnchors = document.getElementsByTagName('a');
-                for (let a of allAnchors) {
+                for (const a of allAnchors) {
                     if (a.name && a.name.toLowerCase() === anchor.toLowerCase()) {
                         target = a;
                         break;
@@ -392,12 +132,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             }
 
-            // D. Case-Insensitive ID Match (scan all relevant elements)
             if (!target) {
-                // Optimization: Only scan wiki content or headers to avoid full DOM scan if possible, 
-                // but ID should be unique enough.
                 const candidates = document.querySelectorAll('.wiki *[id], .wiki a[name]');
-                for (let el of candidates) {
+                for (const el of candidates) {
                     const id = el.id || el.getAttribute('name');
                     if (id && id.toLowerCase() === anchor.toLowerCase()) {
                         target = el;
@@ -407,24 +144,15 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         }
 
-        // 2. Fallback: Search by Text Content (Fuzzy Matching)
-        // Only if no target found by ID/Anchor
         if (!target && activeLink) {
             const headerText = activeLink.getAttribute('data-header-text');
             if (headerText) {
-                // Normalize function: strip punctuation, lowercase, squish whitespace
                 const normalize = (str) => str.replace(/[^\w\s\u00C0-\u017F]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
                 const searchNorm = normalize(headerText);
 
                 const headers = document.querySelectorAll('.wiki h1, .wiki h2, .wiki h3, .wiki h4, .wiki h5');
-                for (let h of headers) {
-                    // Try exact content first
-                    if (h.textContent.trim() === headerText) {
-                        target = h;
-                        break;
-                    }
-                    // Try normalized match
-                    if (normalize(h.textContent) === searchNorm) {
+                for (const h of headers) {
+                    if (h.textContent.trim() === headerText || normalize(h.textContent) === searchNorm) {
                         target = h;
                         break;
                     }
@@ -433,10 +161,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
 
         if (target) {
-            // If target is <a> (anchor), the visual header is usually the next sibling
             if (target.tagName === 'A') {
-                // Sometimes Redmine puts <a> inside the h2 (Markdown) or before (Textile)
-                // If <a> is empty and has a next sibling header, target that
                 if (target.nextElementSibling && /^H[1-6]$/.test(target.nextElementSibling.tagName)) {
                     target = target.nextElementSibling;
                 } else if (target.parentElement && /^H[1-6]$/.test(target.parentElement.tagName)) {
@@ -446,127 +171,96 @@ document.addEventListener('DOMContentLoaded', function () {
 
             if (target) {
                 target.classList.add('wiki-header-highlight-target');
-                // Use scrollIntoView with some margin/offset support if possible, or standard center
                 target.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }
         }
     }
 
-    // Listener for Header Links
-    sidebar.addEventListener('click', function (e) {
-        const link = e.target.closest('a.wiki-header-link');
-        if (link) {
-            const anchor = link.getAttribute('data-anchor');
-            highlightHeader(anchor, link);
-        }
-    });
-
-    // Initial Hash Check
-    if (window.location.hash) {
-        try {
-            const anchor = decodeURIComponent(window.location.hash.substring(1));
-            highlightHeader(anchor);
-        } catch (e) { console.error(e); }
+    // Dynamic Theme & Dark Mode Synchronization
+    function parseRgb(colorStr) {
+        if (!colorStr) return null;
+        const m = colorStr.match(/rgba?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*[, ]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        const a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+        if (a <= 0.02) return null;
+        return { r: parseFloat(m[1]), g: parseFloat(m[2]), b: parseFloat(m[3]), a };
     }
 
-    // 5. EVENT DELEGATION for Expand/Collapse with Recursive Toggle
-    sidebar.addEventListener('click', function (e) {
-        // Check if clicked element is expand-icon or inside it
-        const icon = e.target.closest('.expand-icon');
-        if (icon) {
-            e.preventDefault();
-            e.stopPropagation();
-
-            const li = icon.closest('li');
-            if (li) {
-                // Determine action based on current state
-                const isExpanding = !li.classList.contains('expanded');
-
-                // Recursive Toggle (Alt/Option Key)
-                if (e.altKey) {
-                    const allChildLis = li.querySelectorAll('li');
-                    allChildLis.forEach(childLi => {
-                        // Only toggle if it has children (ul) or an icon
-                        if (childLi.querySelector('ul') || childLi.querySelector('.expand-icon')) {
-                            const childUl = childLi.querySelector('ul');
-                            if (isExpanding) {
-                                childLi.classList.add('expanded');
-                                if (childUl) childUl.style.display = 'block';
-                            } else {
-                                childLi.classList.remove('expanded');
-                                if (childUl) childUl.style.display = 'none';
-                            }
-                        }
-                    });
-                }
-
-                // Toggle current node
-                li.classList.toggle('expanded');
-                const childrenUl = li.querySelector('ul');
-                if (childrenUl) {
-                    childrenUl.style.display = li.classList.contains('expanded') ? 'block' : 'none';
-                }
-
-                // Save state
-                saveExpandedState();
-            }
-        }
-    });
-
-    // Initialize Icons (DOM only - no listeners attached)
-    const items = sidebar.querySelectorAll('li');
-    items.forEach(li => {
-        const isTopLevel = li.parentElement.parentElement.classList.contains('mini-wiki-sidebar-content');
-        // Only force expand top level if not explicitly set? 
-        // Actually line 350 forces it. Keep it for now.
-        if (isTopLevel) {
-            li.classList.add('expanded');
-        }
-
-        const childrenUl = li.querySelector('ul');
-        if (childrenUl) {
-            // Icons are now rendered server-side mostly.
-            if (!li.querySelector('.expand-icon') && !li.querySelector('.expand-icon-spacer')) {
-                // Check if it really has children?
-
-                // If sidebar js runs, maybe structure changed?
-                // For now assume Ruby does job. 
-                // If not, we might need to inject container? Too complex for fallback.
-                // Let's assume Ruby is source of truth.
-
-                // However, we need to handle the case where "expanded" class logic in JS needs to find UL.
-            }
-        } else {
-            // Spacer handled by Ruby?
-        }
-    });
-
-    // 6. Global Toggle Function
-    window.toggleWikiSidebar = function () {
-        document.body.classList.toggle('mini-wiki-sidebar-closed');
-        const isNowClosed = document.body.classList.contains('mini-wiki-sidebar-closed');
-        localStorage.setItem('redmine_mini_wiki_sidebar_closed', isNowClosed);
-
-        if (!isNowClosed) {
-            const stored = localStorage.getItem('redmine_mini_wiki_sidebar_width');
-            let w = '280px';
-            if (stored) {
-                w = stored + 'px';
-            }
-            sidebar.style.width = w;
-            sidebar.style.minWidth = w;
-            document.documentElement.style.setProperty('--subnav-current-width', w);
-        } else {
-            // If closed, the CSS handles width via .mini-wiki-sidebar-closed class on sidebar
-            // BUT our grid uses the variable.
-            document.documentElement.style.setProperty('--subnav-current-width', '20px');
-        }
+    function getLuminance(rgb) {
+        if (!rgb) return 1;
+        const toLinear = (c) => {
+            const s = c / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * toLinear(rgb.r) + 0.7152 * toLinear(rgb.g) + 0.0722 * toLinear(rgb.b);
     }
 
-    // 7. Dynamic Theme Style Extraction
-    function applyDynamicThemeStyles() {
-        let foundRule = null;
-        // Search matching rules in all stylesheets
+    function mixRgb(a, b, weight) {
+        const clamp = (n) => Math.max(0, Math.min(255, Math.round(n)));
+        return `rgb(${clamp(a.r + (b.r - a.r) * weight)}, ${clamp(a.g + (b.g - a.g) * weight)}, ${clamp(a.b + (b.b - a.b) * weight)})`;
+    }
+
+    function getEffectiveBg(el) {
+        let cur = el;
+        while (cur && cur !== document.documentElement) {
+            const bg = window.getComputedStyle(cur).backgroundColor;
+            if (parseRgb(bg)) return bg;
+            cur = cur.parentElement;
+        }
+        const rootBg = window.getComputedStyle(document.documentElement).backgroundColor;
+        return parseRgb(rootBg) ? rootBg : 'rgb(255, 255, 255)';
+    }
+
+    const DYNAMIC_COLOR_VARS = [
+        '--subnav-bg',
+        '--subnav-border',
+        '--subnav-text',
+        '--subnav-hover-bg',
+        '--subnav-hover-text',
+        '--subnav-active-bg',
+        '--subnav-active-text',
+        '--subnav-icon',
+        '--subnav-folder',
+        '--subnav-resizer-hover',
+        '--subnav-toggle-icon',
+        '--subnav-toggle-icon-hover',
+        '--subnav-toggle-bg-closed',
+        '--subnav-toggle-icon-closed',
+        '--subnav-header-text',
+        '--subnav-header-hover-bg',
+        '--subnav-highlight-color'
+    ];
+
+    function applyDynamicThemeStyles(sidebar) {
+        if (!sidebar) return;
+
+        // A. Sync icon metrics with .contextual icons (Edit / Watch) & font-size with #project-jump dropdown
+        const refIcon = document.querySelector('#content > .contextual a.icon svg.icon-svg, .contextual a.icon svg.icon-svg, a.icon svg.icon-svg.s18');
+        if (refIcon) {
+            const csIcon = window.getComputedStyle(refIcon);
+            const iconW = parseFloat(csIcon.width);
+            const iconStroke = parseFloat(csIcon.strokeWidth);
+            if (iconW >= 10 && iconW <= 28) {
+                sidebar.style.setProperty('--subnav-icon-size', csIcon.width);
+            }
+            if (iconStroke >= 0.75 && iconStroke <= 3) {
+                sidebar.style.setProperty('--subnav-icon-stroke', String(iconStroke));
+            }
+        }
+
+        let foundHoverRule = null;
+        let foundFontRule = null;
+
+        const jumpItem = document.querySelector(
+            '#project-jump .drdn-items.projects > a, #project-jump .drdn-items > a, #project-jump .drdn-trigger'
+        );
+        if (jumpItem) {
+            const computedFontSize = window.getComputedStyle(jumpItem).fontSize;
+            if (computedFontSize) {
+                sidebar.style.setProperty('--subnav-font-size', computedFontSize);
+            }
+        }
+
         try {
             for (const sheet of document.styleSheets) {
                 try {
@@ -574,41 +268,567 @@ document.addEventListener('DOMContentLoaded', function () {
                     if (!rules) continue;
 
                     for (const rule of rules) {
-                        if (rule.selectorText &&
-                            rule.selectorText.includes('#project-jump') &&
+                        if (!rule.selectorText) continue;
+
+                        if (rule.selectorText.includes('#project-jump') &&
                             rule.selectorText.includes('.drdn-items') &&
                             rule.selectorText.includes('a:hover')) {
-                            foundRule = rule;
-                            break;
+                            foundHoverRule = rule;
+                        }
+
+                        if (!jumpItem &&
+                            rule.selectorText.includes('#project-jump') &&
+                            rule.selectorText.includes('.drdn-items') &&
+                            !rule.selectorText.includes(':hover') &&
+                            !rule.selectorText.includes(':focus') &&
+                            !rule.selectorText.includes('strong') &&
+                            !rule.selectorText.includes('::') &&
+                            rule.style &&
+                            rule.style.fontSize) {
+                            foundFontRule = rule;
                         }
                     }
                 } catch (e) {
-                    // Access to cross-origin stylesheets might fail
+                    // Cross-origin stylesheet
                 }
-                if (foundRule) break;
             }
         } catch (e) {
-            console.warn("[Subnav] Error iterating stylesheets:", e);
+            console.warn('[Subnav] Error iterating stylesheets:', e);
         }
 
-        if (foundRule) {
-            const bg = foundRule.style.backgroundColor;
-            const col = foundRule.style.color;
-            const dec = foundRule.style.textDecoration; // e.g. underline
+        if (!jumpItem) {
+            if (foundFontRule && foundFontRule.style.fontSize) {
+                sidebar.style.setProperty('--subnav-font-size', foundFontRule.style.fontSize);
+            } else if (document.body) {
+                const bodyFontSize = window.getComputedStyle(document.body).fontSize;
+                if (bodyFontSize) {
+                    sidebar.style.setProperty('--subnav-font-size', bodyFontSize);
+                }
+            }
+        }
 
-            // We update the CSS variables on :root (html) so they cascade
-            if (bg && bg !== '' && bg !== 'initial' && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') {
-                document.documentElement.style.setProperty('--subnav-active-bg', bg);
+        // B. Native CSS token fast-path (e.g. UZH theme light/dark/accent tokens)
+        const rootStyles = window.getComputedStyle(document.documentElement);
+        const hasUzhTokens = Boolean(rootStyles.getPropertyValue('--uzh-grey-light').trim());
+        if (hasUzhTokens) {
+            DYNAMIC_COLOR_VARS.forEach((v) => sidebar.style.removeProperty(v));
+            const isUzhDark = document.documentElement.getAttribute('data-uzh-dark') === 'true';
+            sidebar.classList.toggle('subnav-dark', isUzhDark);
+            return;
+        }
+
+        // C. Generic Theme & Dark Mode Sampling (Redmine 4–7 & third-party themes)
+        const host = document.getElementById('main') || document.body;
+        const existingSidebar = document.getElementById('sidebar');
+        let probeSidebar = existingSidebar;
+        let tempProbe = null;
+
+        if (!probeSidebar || window.getComputedStyle(probeSidebar).display === 'none') {
+            tempProbe = document.createElement('div');
+            tempProbe.id = 'sidebar';
+            tempProbe.style.cssText = 'position:absolute !important; visibility:hidden !important; pointer-events:none !important; display:block !important; left:-9999px !important; width:240px !important;';
+            host.appendChild(tempProbe);
+            probeSidebar = tempProbe;
+        }
+
+        const probeH3 = document.createElement('h3');
+        const probeSelected = document.createElement('a');
+        probeSelected.className = 'selected';
+        probeSelected.href = '#';
+        probeSidebar.appendChild(probeH3);
+        probeSidebar.appendChild(probeSelected);
+
+        try {
+            const csSidebar = window.getComputedStyle(probeSidebar);
+            const csH3 = window.getComputedStyle(probeH3);
+            const csSelected = window.getComputedStyle(probeSelected);
+            const contentEl = document.getElementById('content') || document.body;
+            const csContent = window.getComputedStyle(contentEl);
+
+            const sidebarBg = getEffectiveBg(probeSidebar);
+            const sidebarRgb = parseRgb(sidebarBg) || { r: 246, g: 246, b: 246, a: 1 };
+            const isDark = getLuminance(sidebarRgb) < 0.35;
+            sidebar.classList.toggle('subnav-dark', isDark);
+
+            sidebar.style.setProperty('--subnav-bg', sidebarBg);
+
+            const borderLeftWidth = parseFloat(csSidebar.borderLeftWidth) || 0;
+            const borderCol = borderLeftWidth > 0 && parseRgb(csSidebar.borderLeftColor)
+                ? csSidebar.borderLeftColor
+                : mixRgb(sidebarRgb, isDark ? { r: 255, g: 255, b: 255 } : { r: 0, g: 0, b: 0 }, 0.14);
+            sidebar.style.setProperty('--subnav-border', borderCol);
+
+            const textCol = csContent.color || (isDark ? '#EAECF0' : '#333333');
+            const textRgb = parseRgb(textCol) || (isDark ? { r: 234, g: 236, b: 240 } : { r: 51, g: 51, b: 51 });
+            sidebar.style.setProperty('--subnav-text', textCol);
+
+            const mutedCol = parseRgb(csH3.color) ? csH3.color : mixRgb(textRgb, sidebarRgb, 0.38);
+            const iconCol = mixRgb(textRgb, sidebarRgb, 0.48);
+            sidebar.style.setProperty('--subnav-folder', mutedCol);
+            sidebar.style.setProperty('--subnav-header-text', mutedCol);
+            sidebar.style.setProperty('--subnav-icon', iconCol);
+            sidebar.style.setProperty('--subnav-toggle-icon', iconCol);
+            sidebar.style.setProperty('--subnav-toggle-icon-closed', mutedCol);
+            sidebar.style.setProperty('--subnav-toggle-icon-hover', textCol);
+
+            let activeBg = parseRgb(csSelected.backgroundColor) ? csSelected.backgroundColor : null;
+            let activeText = csSelected.color || textCol;
+
+            if (!activeBg && foundHoverRule) {
+                const ruleBg = foundHoverRule.style.backgroundColor;
+                const ruleCol = foundHoverRule.style.color;
+                if (ruleBg && ruleBg !== 'transparent' && ruleBg !== 'initial') activeBg = ruleBg;
+                if (ruleCol && ruleCol !== 'initial') activeText = ruleCol;
             }
-            if (col && col !== '' && col !== 'initial') {
-                document.documentElement.style.setProperty('--subnav-active-text', col);
+
+            if (activeBg) {
+                sidebar.style.setProperty('--subnav-active-bg', activeBg);
+                sidebar.style.setProperty('--subnav-active-text', activeText);
+
+                const activeRgb = parseRgb(activeBg);
+                if (activeRgb) {
+                    const hoverBg = mixRgb(sidebarRgb, activeRgb, isDark ? 0.45 : 0.38);
+                    const hoverRgb = parseRgb(hoverBg);
+                    const activeTextRgb = parseRgb(activeText);
+                    const hoverNeedsDarkText = hoverRgb && getLuminance(hoverRgb) > 0.45 && activeTextRgb && getLuminance(activeTextRgb) > 0.7;
+                    const hoverText = hoverNeedsDarkText ? textCol : activeText;
+
+                    sidebar.style.setProperty('--subnav-hover-bg', hoverBg);
+                    sidebar.style.setProperty('--subnav-hover-text', hoverText);
+                    sidebar.style.setProperty('--subnav-header-hover-bg', hoverBg);
+                    sidebar.style.setProperty('--subnav-toggle-bg-closed', hoverBg);
+                    sidebar.style.setProperty('--subnav-resizer-hover', mixRgb(activeRgb, isDark ? { r: 255, g: 255, b: 255 } : { r: 0, g: 0, b: 0 }, 0.15));
+                }
+            } else {
+                const fallbackHover = mixRgb(sidebarRgb, textRgb, isDark ? 0.12 : 0.08);
+                const fallbackActive = mixRgb(sidebarRgb, textRgb, isDark ? 0.2 : 0.14);
+                sidebar.style.setProperty('--subnav-hover-bg', fallbackHover);
+                sidebar.style.setProperty('--subnav-hover-text', textCol);
+                sidebar.style.setProperty('--subnav-active-bg', fallbackActive);
+                sidebar.style.setProperty('--subnav-active-text', textCol);
+                sidebar.style.setProperty('--subnav-header-hover-bg', fallbackHover);
+                sidebar.style.setProperty('--subnav-toggle-bg-closed', fallbackActive);
             }
-        } else {
-            // Fallback or specific override for standard Redmine (white bg, blue link)
-            // if no rule found, we keep default variables from CSS
+        } finally {
+            probeH3.remove();
+            probeSelected.remove();
+            if (tempProbe) tempProbe.remove();
         }
     }
 
-    // Run extraction
-    applyDynamicThemeStyles();
-});
+    function getThemeSignature() {
+        const root = document.documentElement;
+        const rootStyle = (root.getAttribute('style') || '').replace(/--(subnav|rc)-[^;]+;?/g, '').trim();
+        const bodyClass = document.body
+            ? document.body.className.replace(/\b(mini-wiki-sidebar-closed|no-select|no-transition)\b/g, '').trim()
+            : '';
+        return [
+            root.className,
+            root.getAttribute('data-uzh-dark'),
+            root.getAttribute('data-theme'),
+            root.getAttribute('data-color-mode'),
+            root.getAttribute('data-color-scheme'),
+            root.getAttribute('data-bs-theme'),
+            rootStyle,
+            bodyClass
+        ].join('|');
+    }
+
+    let lastThemeSignature = '';
+    let themeSyncQueued = false;
+
+    function scheduleThemeSync(force = false) {
+        if (!force) {
+            const sig = getThemeSignature();
+            if (sig === lastThemeSignature) return;
+            lastThemeSignature = sig;
+        }
+        if (themeSyncQueued) return;
+        themeSyncQueued = true;
+        requestAnimationFrame(() => {
+            themeSyncQueued = false;
+            lastThemeSignature = getThemeSignature();
+            const currentSidebar = document.getElementById('mini-wiki-sidebar');
+            if (currentSidebar) {
+                applyDynamicThemeStyles(currentSidebar);
+            }
+        });
+    }
+
+    window.toggleWikiSidebar = function () {
+        const currentSidebar = document.getElementById('mini-wiki-sidebar');
+        if (!currentSidebar || !document.body) return;
+
+        document.body.classList.toggle('mini-wiki-sidebar-closed');
+        const isNowClosed = document.body.classList.contains('mini-wiki-sidebar-closed');
+        localStorage.setItem('redmine_mini_wiki_sidebar_closed', isNowClosed);
+
+        if (!isNowClosed) {
+            const stored = localStorage.getItem('redmine_mini_wiki_sidebar_width');
+            const w = stored ? stored + 'px' : '280px';
+            currentSidebar.style.width = w;
+            currentSidebar.style.minWidth = w;
+            document.body.style.setProperty('--subnav-current-width', w);
+        } else {
+            document.body.style.setProperty('--subnav-current-width', '20px');
+        }
+    };
+
+    function bindGlobalHandlersOnce() {
+        if (globalHandlersBound) return;
+        globalHandlersBound = true;
+
+        window.addEventListener('resize', function () {
+            const currentSidebar = document.getElementById('mini-wiki-sidebar');
+            if (currentSidebar) {
+                updateSidebarMetrics(currentSidebar);
+            } else {
+                updateTopMenuMetrics();
+            }
+        });
+
+        document.addEventListener('mousemove', function (e) {
+            if (!activeResizeSidebar) return;
+            const sidebarRect = activeResizeSidebar.getBoundingClientRect();
+            let newWidth = e.clientX - sidebarRect.left;
+            if (newWidth < 150) newWidth = 150;
+            if (newWidth > 600) newWidth = 600;
+            activeResizeSidebar.style.width = newWidth + 'px';
+            activeResizeSidebar.style.minWidth = newWidth + 'px';
+            if (document.body) {
+                document.body.style.setProperty('--subnav-current-width', newWidth + 'px');
+            }
+        });
+
+        document.addEventListener('mouseup', function () {
+            if (!activeResizeSidebar) return;
+            const resizedSidebar = activeResizeSidebar;
+            activeResizeSidebar = null;
+            if (activeResizerEl) {
+                activeResizerEl.classList.remove('resizing');
+                activeResizerEl = null;
+            }
+            resizedSidebar.classList.remove('resizing-active');
+            document.body.style.cursor = '';
+            document.body.classList.remove('no-select');
+            if (!document.body.classList.contains('mini-wiki-sidebar-closed')) {
+                const finalWidth = parseInt(resizedSidebar.style.width, 10);
+                if (!isNaN(finalWidth)) {
+                    localStorage.setItem('redmine_mini_wiki_sidebar_width', finalWidth);
+                    document.body.style.setProperty('--subnav-current-width', finalWidth + 'px');
+                }
+            }
+        });
+
+        const themeObserver = new MutationObserver(() => scheduleThemeSync(false));
+        themeObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['class', 'style', 'data-uzh-dark', 'data-theme', 'data-color-mode', 'data-color-scheme', 'data-bs-theme']
+        });
+        if (document.body) {
+            themeObserver.observe(document.body, {
+                attributes: true,
+                attributeFilter: ['class', 'data-theme', 'data-color-mode', 'data-color-scheme', 'data-bs-theme']
+            });
+        }
+        if (window.matchMedia) {
+            const mq = window.matchMedia('(prefers-color-scheme: dark)');
+            if (typeof mq.addEventListener === 'function') {
+                mq.addEventListener('change', () => scheduleThemeSync(true));
+            }
+        }
+    }
+
+    function bindSidebarElementOnce(sidebar) {
+        if (sidebar.dataset.subnavBound === '1') return;
+        sidebar.dataset.subnavBound = '1';
+
+        let resizer = sidebar.querySelector('.mini-wiki-sidebar-resizer');
+        if (!resizer) {
+            resizer = document.createElement('div');
+            resizer.className = 'mini-wiki-sidebar-resizer';
+            sidebar.appendChild(resizer);
+        }
+
+        resizer.addEventListener('mousedown', function (e) {
+            e.preventDefault();
+            activeResizeSidebar = sidebar;
+            activeResizerEl = resizer;
+            resizer.classList.add('resizing');
+            sidebar.classList.add('resizing-active');
+            document.body.style.cursor = 'col-resize';
+            document.body.classList.add('no-select');
+        });
+
+        const contentDiv = sidebar.querySelector('.mini-wiki-sidebar-content');
+        if (contentDiv) {
+            let scrollTimeout;
+            contentDiv.addEventListener('scroll', function () {
+                if (scrollTimeout) clearTimeout(scrollTimeout);
+                scrollTimeout = setTimeout(function () {
+                    localStorage.setItem('redmine_subnavigation_scroll_top', contentDiv.scrollTop);
+                }, 100);
+            });
+        }
+
+        sidebar.addEventListener('click', function (e) {
+            const link = e.target.closest('a.wiki-header-link');
+            if (link) {
+                const anchor = link.getAttribute('data-anchor');
+                highlightHeader(sidebar, anchor, link);
+            }
+        });
+
+        sidebar.addEventListener('click', function (e) {
+            const icon = e.target.closest('.expand-icon');
+            if (!icon) return;
+            e.preventDefault();
+            e.stopPropagation();
+
+            const li = icon.closest('li');
+            if (!li) return;
+
+            const isExpanding = !li.classList.contains('expanded');
+
+            if (e.altKey) {
+                li.querySelectorAll('li').forEach((childLi) => {
+                    if (childLi.querySelector('ul') || childLi.querySelector('.expand-icon')) {
+                        const childUl = childLi.querySelector('ul');
+                        if (isExpanding) {
+                            childLi.classList.add('expanded');
+                            if (childUl) childUl.style.display = 'block';
+                        } else {
+                            childLi.classList.remove('expanded');
+                            if (childUl) childUl.style.display = 'none';
+                        }
+                    }
+                });
+            }
+
+            li.classList.toggle('expanded');
+            const childrenUl = li.querySelector('ul');
+            if (childrenUl) {
+                childrenUl.style.display = li.classList.contains('expanded') ? 'block' : 'none';
+            }
+
+            saveExpandedState(sidebar);
+        });
+
+        sidebar.querySelectorAll('li').forEach((li) => {
+            const isTopLevel = li.parentElement &&
+                li.parentElement.parentElement &&
+                li.parentElement.parentElement.classList.contains('mini-wiki-sidebar-content');
+            if (isTopLevel) {
+                li.classList.add('expanded');
+            }
+        });
+    }
+
+    function cleanupNoSidebarState() {
+        if (document.body) {
+            document.body.classList.remove(
+                'has-mini-wiki-sidebar',
+                'mini-wiki-sidebar-closed',
+                'mini-sidebar-mode-wiki',
+                'mini-sidebar-mode-project_wiki',
+                'mini-sidebar-hide-breadcrumb',
+                'no-transition'
+            );
+            document.body.style.removeProperty('--subnav-current-width');
+        }
+    }
+
+    function initWikiSidebar() {
+        bindGlobalHandlersOnce();
+        updateTopMenuMetrics();
+
+        const sidebar = document.getElementById('mini-wiki-sidebar');
+        if (!sidebar) {
+            cleanupNoSidebarState();
+            return;
+        }
+
+        // 1. Ensure sidebar is mounted directly inside #wrapper before #header
+        const wrapper = document.getElementById('wrapper');
+        const header = document.getElementById('header');
+        if (wrapper && sidebar.parentElement !== wrapper) {
+            if (header && header.parentElement === wrapper) {
+                wrapper.insertBefore(sidebar, header);
+            } else {
+                wrapper.prepend(sidebar);
+            }
+        }
+
+        // Ensure body layout class is present (e.g. after PJAX navigation onto Wiki tab)
+        document.body.classList.add('has-mini-wiki-sidebar');
+
+        // 2. Restore open/closed & width state
+        let isClosed = localStorage.getItem('redmine_mini_wiki_sidebar_closed') === 'true';
+        if (document.body.classList.contains('action-edit') || document.body.classList.contains('action-update')) {
+            isClosed = true;
+        }
+        const storedWidth = localStorage.getItem('redmine_mini_wiki_sidebar_width');
+
+        updateSidebarMetrics(sidebar);
+        sidebar.classList.add('no-transition');
+
+        try {
+            bindSidebarElementOnce(sidebar);
+            restoreExpandedState(sidebar);
+
+            if (isClosed) {
+                document.body.classList.add('mini-wiki-sidebar-closed');
+                document.body.style.setProperty('--subnav-current-width', '20px');
+            } else {
+                document.body.classList.remove('mini-wiki-sidebar-closed');
+                const w = storedWidth ? storedWidth + 'px' : '280px';
+                sidebar.style.width = w;
+                sidebar.style.minWidth = w;
+                document.body.style.setProperty('--subnav-current-width', w);
+            }
+
+            // 3. Highlight current page node & expand ancestors
+            sidebar.querySelectorAll('a.wiki-page-link.active, a.wiki-header-link.active').forEach((a) => {
+                a.classList.remove('active');
+            });
+
+            const currentPath = decodeURIComponent(window.location.pathname);
+            const links = sidebar.querySelectorAll('a.wiki-page-link');
+            let activePageLink = null;
+
+            for (const link of links) {
+                const hrefPath = decodeURIComponent(link.getAttribute('href'));
+                if (hrefPath === currentPath) {
+                    activePageLink = link;
+                    break;
+                }
+            }
+
+            if (!activePageLink) {
+                if (currentPath.endsWith('/wiki')) {
+                    for (const link of links) {
+                        const hrefPath = decodeURIComponent(link.getAttribute('href'));
+                        if (hrefPath === currentPath + '/Wiki' || hrefPath === currentPath + '/index') {
+                            activePageLink = link;
+                            break;
+                        }
+                    }
+                    if (!activePageLink && links.length > 0) {
+                        activePageLink = links[0];
+                    }
+                }
+
+                if (!activePageLink && currentPath.endsWith('/Wiki')) {
+                    const basePath = currentPath.substring(0, currentPath.length - 5);
+                    for (const link of links) {
+                        const hrefPath = decodeURIComponent(link.getAttribute('href'));
+                        if (hrefPath === basePath) {
+                            activePageLink = link;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (activePageLink) {
+                activePageLink.classList.add('active');
+                const currentLi = activePageLink.closest('li');
+                if (currentLi) {
+                    let parent = currentLi;
+                    while (parent && parent !== sidebar) {
+                        if (parent.tagName === 'LI') {
+                            parent.classList.add('expanded');
+                            const ul = parent.querySelector('ul');
+                            if (ul) ul.style.display = 'block';
+                        }
+                        parent = parent.parentElement;
+                    }
+                }
+            } else {
+                const pathParts = currentPath.split('/');
+                const projectsIndex = pathParts.indexOf('projects');
+
+                if (projectsIndex !== -1 && pathParts.length > projectsIndex + 1) {
+                    const projectIdentifier = pathParts[projectsIndex + 1];
+                    const isWiki = pathParts.includes('wiki');
+
+                    if (!isWiki) {
+                        const projectLinks = sidebar.querySelectorAll('a.wiki-page-link.type-project');
+                        for (const link of projectLinks) {
+                            const href = link.getAttribute('href');
+                            if (href && href.includes(`/projects/${projectIdentifier}`)) {
+                                link.classList.add('active');
+                                const currentLi = link.closest('li');
+                                if (currentLi) {
+                                    let parent = currentLi;
+                                    while (parent && parent !== sidebar) {
+                                        if (parent.tagName === 'LI') {
+                                            parent.classList.add('expanded');
+                                            const ul = parent.querySelector('ul');
+                                            if (ul) ul.style.display = 'block';
+                                        }
+                                        parent = parent.parentElement;
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            saveExpandedState(sidebar);
+
+            // 4. Restore scroll position
+            const savedScrollTop = localStorage.getItem('redmine_subnavigation_scroll_top');
+            const contentDiv = sidebar.querySelector('.mini-wiki-sidebar-content');
+            if (savedScrollTop && contentDiv) {
+                contentDiv.scrollTop = parseInt(savedScrollTop, 10);
+            }
+
+            if (activePageLink && !isClosed) {
+                setTimeout(() => scrollToCenterIfNeeded(sidebar, activePageLink), 100);
+            }
+
+            // 5. Initial hash check
+            if (window.location.hash) {
+                try {
+                    const anchor = decodeURIComponent(window.location.hash.substring(1));
+                    highlightHeader(sidebar, anchor);
+                } catch (e) {
+                    console.error(e);
+                }
+            }
+
+            // 6. Sync theme & dark mode
+            lastThemeSignature = getThemeSignature();
+            applyDynamicThemeStyles(sidebar);
+        } finally {
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    sidebar.classList.remove('no-transition');
+                    if (document.body) document.body.classList.remove('no-transition');
+                });
+            });
+        }
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initWikiSidebar);
+    } else {
+        initWikiSidebar();
+    }
+
+    // Re-initialize cleanly on PJAX / Turbo tab switches (deduplicated when both fire together)
+    let lastNavHandledAt = 0;
+    function handleDynamicPageLoad() {
+        const now = Date.now();
+        if (now - lastNavHandledAt < 50) return;
+        lastNavHandledAt = now;
+        initWikiSidebar();
+    }
+
+    document.addEventListener('redmine:pjax:load', handleDynamicPageLoad);
+    document.addEventListener('turbo:load', handleDynamicPageLoad);
+    document.addEventListener('pjax:end', handleDynamicPageLoad);
+})();
